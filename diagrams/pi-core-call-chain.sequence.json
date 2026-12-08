@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Pi 从 CLI 启动到 Agent 执行的核心调用链",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [1052, 1420]
+  },
+  "participants": [
+    { "id": "main", "type": "backend", "label": "CLI / main()", "sublabel": "cli.ts / main.ts" },
+    { "id": "runtime", "type": "backend", "label": "会话运行时", "sublabel": "AgentSessionRuntime" },
+    { "id": "factory", "type": "backend", "label": "会话组装", "sublabel": "main.ts / sdk.ts" },
+    { "id": "interactive", "type": "frontend", "label": "交互模式", "sublabel": "InteractiveMode" },
+    { "id": "session", "type": "backend", "label": "AgentSession", "sublabel": "agent-session.ts" },
+    { "id": "agent", "type": "backend", "label": "Agent", "sublabel": "agent.ts" },
+    { "id": "loop", "type": "backend", "label": "Agent Loop", "sublabel": "agent-loop.ts" },
+    { "id": "model", "type": "backend", "label": "ModelRuntime", "sublabel": "model-runtime.ts" },
+    { "id": "llm", "type": "external", "label": "LLM Provider", "sublabel": "流式模型接口" }
+  ],
+  "segments": [
+    { "from": 160, "to": 590, "label": "一次启动：组装会话与服务" },
+    { "from": 610, "to": 710, "label": "进入交互循环" },
+    { "from": 730, "to": 1150, "label": "每轮 prompt：模型与工具循环" },
+    { "from": 1170, "to": 1360, "label": "事件回流与界面更新" }
+  ],
+  "messages": [
+    { "from": "main", "to": "runtime", "y": 230, "label": "main(argv) → createAgentSessionRuntime(createRuntime, options)（main.ts:945）", "variant": "emphasis", "note": "进程入口为 cli.ts:6 的 main(process.argv.slice(2))；main 内先执行 parseArgs，再创建 SessionManager 与启动 SettingsManager（main.ts:669-779）。" },
+    { "from": "runtime", "to": "factory", "y": 330, "label": "await createRuntime(options)（agent-session-runtime.ts:462）", "note": "createAgentSessionServices 创建 ModelRuntime、SettingsManager、ResourceLoader，并执行 DefaultResourceLoader.reload（agent-session-services.ts:135-154）。" },
+    { "from": "factory", "to": "agent", "y": 480, "label": "createAgentSession：new Agent(...)（sdk.ts:403-438）", "note": "此前 main.ts:891-926 执行 buildSessionOptions，再调用 createAgentSessionFromServices。" },
+    { "from": "factory", "to": "session", "y": 530, "label": "new AgentSession({ agent, sessionManager, ... })（sdk.ts:455-472）" },
+    { "from": "factory", "to": "runtime", "y": 575, "label": "{ session, services, diagnostics }", "variant": "return" },
+    { "from": "main", "to": "interactive", "y": 650, "label": "new InteractiveMode(runtime)；run()（main.ts:1036-1072）", "variant": "emphasis", "note": "run() 先 init，随后在 while (true) 中通过 getUserInput 等待输入（interactive-mode.ts:1276-1370）。" },
+    { "from": "interactive", "to": "session", "y": 760, "label": "session.prompt(userInput)（interactive-mode.ts:1372）", "variant": "emphasis", "note": "AgentSession 内依次执行 _preparePrompt → _startRun → _prepareRun，处理输入、模板、排队、认证和本轮消息（agent-session.ts:2177-2210、1958-1984）。" },
+    { "from": "session", "to": "agent", "y": 860, "label": "agent.prompt(messages)（agent-session.ts:1984）", "note": "Agent 内依次执行 normalizePromptInput → runPromptMessages → runWithLifecycle（agent.ts:382-455）。" },
+    { "from": "agent", "to": "loop", "y": 960, "label": "runAgentLoop(..., processEvents, streamFn)（agent.ts:445-453）", "variant": "emphasis" },
+    { "from": "loop", "to": "model", "y": 1010, "label": "streamFn → modelRuntime.streamSimple（agent-loop.ts:251；sdk.ts:412-423）" },
+    { "from": "model", "to": "llm", "y": 1055, "label": "发送模型请求", "variant": "default" },
+    { "from": "llm", "to": "model", "y": 1100, "label": "流式返回 assistant 内容 / toolCall", "variant": "return" },
+    { "from": "model", "to": "loop", "y": 1130, "label": "AssistantMessage", "variant": "return", "note": "若包含工具调用，runLoop 执行 executeToolCalls，并把工具结果带入下一轮模型请求（agent-loop.ts:267-305）。" },
+    { "from": "loop", "to": "agent", "y": 1240, "label": "emit(AgentEvent)，最终 agent_end（agent-loop.ts:296-329）", "variant": "dashed" },
+    { "from": "agent", "to": "session", "y": 1285, "label": "processEvents 更新状态；AgentSession 订阅并持久化（agent.ts:575；agent-session.ts:548-550）", "variant": "dashed" },
+    { "from": "session", "to": "interactive", "y": 1330, "label": "session.subscribe → handleEvent → UI render（interactive-mode.ts:3622-3662）", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "启动只组装一次", "items": ["main 解析参数并选定 SessionManager", "createRuntime 创建服务、Agent 与 AgentSession", "AgentSessionRuntime 保存工厂，供 /new、/resume、/fork 重建"] },
+    { "dot": "orange", "title": "每轮输入共用主链", "items": ["InteractiveMode → AgentSession → Agent → runAgentLoop", "AgentSession 负责会话语义，Agent 负责运行生命周期", "runLoop 负责模型请求、工具调用与后续轮次"] },
+    { "dot": "emerald", "title": "事件沿订阅链返回", "items": ["runLoop emit → Agent.processEvents", "AgentSession 订阅 Agent：保存会话并发出会话事件", "InteractiveMode 订阅 AgentSession：更新 TUI"] }
+  ]
+}
